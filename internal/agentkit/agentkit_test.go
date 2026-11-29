@@ -300,7 +300,7 @@ func extractStub(t *testing.T, reply string, body *map[string]any) *httptest.Ser
 
 var extractNow = time.Date(2026, 11, 29, 15, 4, 5, 0, time.UTC)
 
-func runExtract(t *testing.T, srv *httptest.Server, q string) (*DateRange, string) {
+func runExtract(t *testing.T, srv *httptest.Server, q string) (*DateRange, string, bool) {
 	t.Helper()
 	return ExtractDateRange(context.Background(), srv.Client(), srv.URL, "tok", "m", q, extractNow)
 }
@@ -308,9 +308,9 @@ func runExtract(t *testing.T, srv *httptest.Server, q string) (*DateRange, strin
 func TestExtractNullForNoTimeWindow(t *testing.T) {
 	var body map[string]any
 	srv := extractStub(t, `{"from":null,"to":null}`, &body)
-	rng, label := runExtract(t, srv, "summary of notes where JWT is mentioned")
-	if rng != nil || label != "" {
-		t.Fatalf("got %+v %q, want nil, empty", rng, label)
+	rng, label, failed := runExtract(t, srv, "summary of notes where JWT is mentioned")
+	if rng != nil || label != "" || failed {
+		t.Fatalf("got %+v %q failed=%v, want nil, empty, false", rng, label, failed)
 	}
 	if temp, ok := body["temperature"].(float64); !ok || temp != 0 {
 		t.Fatalf("temperature = %v (present=%v), want 0", body["temperature"], ok)
@@ -331,44 +331,87 @@ func TestExtractNullForNoTimeWindow(t *testing.T) {
 
 func TestExtractTwoSided(t *testing.T) {
 	srv := extractStub(t, `{"from":"2026-11-17","to":"2026-11-23"}`, nil)
-	rng, label := runExtract(t, srv, "last week")
-	if rng == nil || *rng != (DateRange{From: "2026-11-17", To: "2026-11-23"}) || label != "2026-11-17..2026-11-23" {
-		t.Fatalf("got %+v %q", rng, label)
+	rng, label, failed := runExtract(t, srv, "last week")
+	if rng == nil || *rng != (DateRange{From: "2026-11-17", To: "2026-11-23"}) || label != "2026-11-17..2026-11-23" || failed {
+		t.Fatalf("got %+v %q failed=%v", rng, label, failed)
 	}
 }
 
 func TestExtractOneSidedFilled(t *testing.T) {
 	srv := extractStub(t, `{"from":"2026-10-01","to":null}`, nil)
-	rng, label := runExtract(t, srv, "since October")
-	if rng == nil || *rng != (DateRange{From: "2026-10-01", To: "2026-11-29"}) || label != "from 2026-10-01 onward" {
-		t.Fatalf("got %+v %q", rng, label)
+	rng, label, failed := runExtract(t, srv, "since October")
+	if rng == nil || *rng != (DateRange{From: "2026-10-01", To: "9999-12-31"}) || label != "from 2026-10-01 onward" || failed {
+		t.Fatalf("got %+v %q failed=%v", rng, label, failed)
 	}
 	srv = extractStub(t, `{"from":null,"to":"2026-09-30"}`, nil)
-	rng, label = runExtract(t, srv, "before October")
-	if rng == nil || *rng != (DateRange{From: "1970-01-01", To: "2026-09-30"}) || label != "up to 2026-09-30" {
-		t.Fatalf("got %+v %q", rng, label)
+	rng, label, failed = runExtract(t, srv, "before October")
+	if rng == nil || *rng != (DateRange{From: "1970-01-01", To: "2026-09-30"}) || label != "up to 2026-09-30" || failed {
+		t.Fatalf("got %+v %q failed=%v", rng, label, failed)
 	}
 }
 
-func TestExtractInvalidFallsBack(t *testing.T) {
+func TestExtractFailureIsDistinct(t *testing.T) {
 	for _, reply := range []string{
 		`not json at all`,
 		`{"from":"nope"}`,
 		`{"from":"2026-12-01","to":"2026-01-01"}`,
 		`{"from":"2026-11-01","to":"2026-12-05"}`,
 		`{"from":"1969-12-31","to":"2026-01-01"}`,
+		`{"from":123}`,
 	} {
 		srv := extractStub(t, reply, nil)
-		if rng, label := runExtract(t, srv, "q"); rng != nil || label != "" {
-			t.Errorf("reply %q: got %+v %q, want nil, empty", reply, rng, label)
+		if rng, label, failed := runExtract(t, srv, "q"); rng != nil || label != "" || !failed {
+			t.Errorf("reply %q: got %+v %q failed=%v, want nil, empty, true", reply, rng, label, failed)
 		}
 	}
-	// Transport failure also falls back.
+	// Transport failure is also a failure.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	if rng, label := runExtract(t, srv, "q"); rng != nil || label != "" {
-		t.Errorf("500: got %+v %q", rng, label)
+	if rng, label, failed := runExtract(t, srv, "q"); rng != nil || label != "" || !failed {
+		t.Errorf("500: got %+v %q failed=%v", rng, label, failed)
+	}
+}
+
+func TestExtractWrongType(t *testing.T) {
+	srv := extractStub(t, `{"from":123}`, nil)
+	if rng, _, failed := runExtract(t, srv, "q"); rng != nil || !failed {
+		t.Fatalf("got %+v failed=%v, want nil, true", rng, failed)
+	}
+}
+
+func TestExtractFencedReplyParses(t *testing.T) {
+	srv := extractStub(t, "```json\n{\"from\":\"2026-11-17\",\"to\":\"2026-11-23\"}\n```", nil)
+	rng, _, failed := runExtract(t, srv, "last week")
+	if rng == nil || *rng != (DateRange{From: "2026-11-17", To: "2026-11-23"}) || failed {
+		t.Fatalf("got %+v failed=%v", rng, failed)
+	}
+}
+
+func TestExtractBoundEqualsTodayInclusive(t *testing.T) {
+	srv := extractStub(t, `{"from":"2026-11-01","to":"2026-11-29"}`, nil)
+	rng, label, failed := runExtract(t, srv, "this month")
+	if rng == nil || *rng != (DateRange{From: "2026-11-01", To: "2026-11-29"}) || label != "2026-11-01..2026-11-29" || failed {
+		t.Fatalf("got %+v %q failed=%v", rng, label, failed)
+	}
+}
+
+func TestDisclosure(t *testing.T) {
+	rng := &DateRange{From: "2026-11-17", To: "2026-11-23"}
+	for _, tc := range []struct {
+		name            string
+		rng             *DateRange
+		applied, failed bool
+		label, want     string
+	}{
+		{"failed", nil, false, true, "", "Could not read a date range from the question; searched all dates."},
+		{"no window", nil, false, false, "", "Searched all dates."},
+		{"unavailable", rng, false, false, "x", "Date filtering is unavailable on this store; searched all dates."},
+		{"applied", rng, true, false, "2026-11-17..2026-11-23", "Searched 2026-11-17..2026-11-23; undated notes excluded."},
+	} {
+		if got := Disclosure(tc.rng, tc.applied, tc.failed, tc.label); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

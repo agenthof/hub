@@ -260,6 +260,9 @@ func ChatOnceTemp(ctx context.Context, client *http.Client, proxyURL, runToken, 
 const (
 	dateLayout = "2006-01-02"
 	dateFloor  = "1970-01-01"
+	// dateCeiling is the upper bound of an open-ended range: an open end is
+	// truly open, so "from X onward" is literally true.
+	dateCeiling = "9999-12-31"
 )
 
 const extractPrompt = `You convert a user's question into a date range for filtering notes by
@@ -281,38 +284,46 @@ Rules:
 
 // ExtractDateRange asks the model, at temperature 0, to turn a time phrase in
 // question into an inclusive date window, then validates the reply
-// deterministically. It returns a two-bounded range (an open side is filled
-// with the floor or with now's date) and a label describing the request, or
-// (nil, "") meaning "all dates". Any transport, parse, or validation failure
-// also yields (nil, ""): extraction never errors the run.
-func ExtractDateRange(ctx context.Context, client *http.Client, proxyURL, runToken, chatModel, question string, now time.Time) (rng *DateRange, label string) {
+// deterministically. It returns a two-bounded range (an open start is filled
+// with the floor, an open end with the far ceiling) and a label describing the
+// request. (nil, "", false) means the question named no window: search all
+// dates. (nil, "", true) means the extraction could not be read (transport
+// error, unparseable or invalid reply); the caller still searches all dates but
+// must say so. Extraction never errors the run.
+func ExtractDateRange(ctx context.Context, client *http.Client, proxyURL, runToken, chatModel, question string, now time.Time) (rng *DateRange, label string, failed bool) {
+	now = now.UTC()
 	today := now.Format(dateLayout)
 	reply, err := ChatOnceTemp(ctx, client, proxyURL, runToken, chatModel, []Msg{
 		{Role: "system", Content: strings.ReplaceAll(extractPrompt, "{TODAY}", today)},
 		{Role: "user", Content: question},
 	}, 0)
 	if err != nil {
-		return nil, ""
+		return nil, "", true
+	}
+	s := strings.TrimSpace(reply)
+	i, j := strings.IndexByte(s, '{'), strings.LastIndexByte(s, '}')
+	if i < 0 || j < i {
+		return nil, "", true
 	}
 	var got struct {
 		From *string `json:"from"`
 		To   *string `json:"to"`
 	}
-	if err := json.Unmarshal([]byte(reply), &got); err != nil {
-		return nil, ""
+	if err := json.Unmarshal([]byte(s[i:j+1]), &got); err != nil {
+		return nil, "", true
 	}
 	if got.From == nil && got.To == nil {
-		return nil, ""
+		return nil, "", false
 	}
 	for _, b := range []*string{got.From, got.To} {
 		if b == nil {
 			continue
 		}
 		if _, err := time.Parse(dateLayout, *b); err != nil || *b > today || *b < dateFloor {
-			return nil, ""
+			return nil, "", true
 		}
 	}
-	from, to := dateFloor, today
+	from, to := dateFloor, dateCeiling
 	if got.From != nil {
 		from = *got.From
 	}
@@ -320,7 +331,7 @@ func ExtractDateRange(ctx context.Context, client *http.Client, proxyURL, runTok
 		to = *got.To
 	}
 	if from > to {
-		return nil, ""
+		return nil, "", true
 	}
 	switch {
 	case got.From != nil && got.To != nil:
@@ -330,5 +341,21 @@ func ExtractDateRange(ctx context.Context, client *http.Client, proxyURL, runTok
 	default:
 		label = "up to " + to
 	}
-	return &DateRange{From: from, To: to}, label
+	return &DateRange{From: from, To: to}, label, false
+}
+
+// Disclosure is the single honest line appended to a rag answer, stating what
+// date window was searched. failed distinguishes an extraction that could not
+// be read from a question that named no window.
+func Disclosure(rng *DateRange, applied, failed bool, label string) string {
+	switch {
+	case failed:
+		return "Could not read a date range from the question; searched all dates."
+	case rng == nil:
+		return "Searched all dates."
+	case !applied:
+		return "Date filtering is unavailable on this store; searched all dates."
+	default:
+		return "Searched " + label + "; undated notes excluded."
+	}
 }

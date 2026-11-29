@@ -30,18 +30,6 @@ const (
 // clock supplies "now" for resolving relative dates in a question; tests override it.
 var clock = func() time.Time { return time.Now().UTC() }
 
-// disclosure states, in one line, which dates the search covered.
-func disclosure(rng *agentkit.DateRange, applied bool, label string) string {
-	switch {
-	case rng == nil:
-		return "Searched all dates."
-	case !applied:
-		return "Date filtering is unavailable on this store; searched all dates."
-	default:
-		return "Searched " + label + "; undated notes excluded."
-	}
-}
-
 // systemPrompt is the static instruction. It never contains retrieved text.
 // It permits the model's own knowledge alongside the passages.
 const systemPrompt = "You answer questions about notes. " +
@@ -88,7 +76,7 @@ func research(ctx context.Context, client *http.Client, proxyURL, runToken strin
 	if err != nil {
 		return fail("embed question: %v", err)
 	}
-	rng, label := agentkit.ExtractDateRange(ctx, client, proxyURL, runToken, chatModel, req.Input, clock())
+	rng, label, failed := agentkit.ExtractDateRange(ctx, client, proxyURL, runToken, chatModel, req.Input, clock())
 	hits, applied, err := agentkit.NewToolClient(client, proxyURL, runToken).MemorySearchFiltered(ctx, collection, qvec, k, rng)
 	if err != nil {
 		return fail("memory search: %v", err)
@@ -100,7 +88,7 @@ func research(ctx context.Context, client *http.Client, proxyURL, runToken strin
 	if err != nil {
 		return fail("chat: %v", err)
 	}
-	return agentkit.Result{Artifact: reply + "\n\n" + disclosure(rng, applied, label), Success: true}
+	return agentkit.Result{Artifact: reply + "\n\n" + agentkit.Disclosure(rng, applied, failed, label), Success: true}
 }
 
 func main() {

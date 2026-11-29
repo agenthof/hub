@@ -140,7 +140,7 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func newStand(t *testing.T) (*stand, *httptest.Server) {
-	s := &stand{t: t, extractJSON: "null", hits: []map[string]any{
+	s := &stand{t: t, extractJSON: `{"from":null,"to":null}`, hits: []map[string]any{
 		{"id": "n1#0", "score": 0.9, "text": passage1, "metadata": map[string]any{"source": "n1", "date": "2026-09-14"}},
 		{"id": "n2#1", "score": 0.8, "text": passage2, "metadata": map[string]any{"source": "n2", "date": ""}},
 	}}
@@ -275,7 +275,7 @@ func TestResearchDatedQuestionFiltersAndDiscloses(t *testing.T) {
 func TestResearchNoDateSearchesAllDates(t *testing.T) {
 	pinClock(t)
 	s, srv := newStand(t)
-	s.extractJSON = "null"
+	s.extractJSON = `{"from":null,"to":null}`
 	res := run(srv)
 	if !res.Success || !strings.HasSuffix(res.Artifact, "\n\nSearched all dates.") {
 		t.Fatalf("result = %+v", res)
@@ -296,6 +296,19 @@ func TestResearchUnupgradedStoreDiscloses(t *testing.T) {
 	}
 	if len(s.searches) != 1 || s.searches[0].Filter == nil {
 		t.Errorf("filter should have been sent: %+v", s.searches)
+	}
+}
+
+func TestResearchExtractionFailureDiscloses(t *testing.T) {
+	pinClock(t)
+	s, srv := newStand(t)
+	s.extractJSON = "sorry, no idea"
+	res := run(srv)
+	if !res.Success || !strings.HasSuffix(res.Artifact, "\n\nCould not read a date range from the question; searched all dates.") {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(s.searches) != 1 || s.searches[0].Filter != nil {
+		t.Errorf("searches = %+v, want no filter", s.searches)
 	}
 }
 
