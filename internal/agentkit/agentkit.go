@@ -274,12 +274,12 @@ Reply with ONLY this JSON object and nothing else:
 Rules:
 - from and to are inclusive calendar dates.
 - Set BOTH to null when the question names no time window. This is the
-  default — when in doubt, return null.
+  default -- when in doubt, return null.
 - Resolve relative phrases against today: "yesterday", "last week" (the
-  previous Monday–Sunday), "last month", "past 30 days", "in October"
+  previous Monday-Sunday), "last month", "past 30 days", "in October"
   (the most recent October on or before today), "Q3 2026".
 - Never set a bound later than {TODAY}.
-- Do NOT infer a range from topic words like "JWT" or "launch" — only
+- Do NOT infer a range from topic words like "JWT" or "launch" -- only
   from explicit time expressions.`
 
 // ExtractDateRange asks the model, at temperature 0, to turn a time phrase in

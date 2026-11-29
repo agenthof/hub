@@ -18,7 +18,7 @@ only those passages, citing their source and date, and to say the answer is not
 in the notes rather than invent one. Every answer ends with a line disclosing
 which date window was searched.
 
-If nothing matches, the agent says the answer is not in the notes — and still
+If nothing matches, the agent says the answer is not in the notes, and still
 discloses the date window it searched.
 
 ## Operator setup
