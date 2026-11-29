@@ -82,15 +82,37 @@ func (t *ToolClient) MemoryUpsert(ctx context.Context, collection, id, text stri
 	return out.ID, err
 }
 
+// DateRange is an inclusive ISO-date window (YYYY-MM-DD) for MemorySearchFiltered;
+// both ends are sent to the store.
+type DateRange struct {
+	From, To string
+}
+
 // MemorySearch returns the k nearest entries to vector.
 func (t *ToolClient) MemorySearch(ctx context.Context, collection string, vector []float32, k int) ([]MemoryHit, error) {
-	var out struct {
-		Results []MemoryHit `json:"results"`
+	hits, _, err := t.MemorySearchFiltered(ctx, collection, vector, k, nil)
+	return hits, err
+}
+
+// MemorySearchFiltered returns the k nearest entries to vector, restricted to
+// rng when it is non-nil (a nil rng sends no filter). applied reports whether
+// the store echoed an applied_filter in its result: an older store ignores the
+// filter silently, so the caller must not assume the window was honored just
+// because it was sent.
+func (t *ToolClient) MemorySearchFiltered(ctx context.Context, collection string, vector []float32, k int, rng *DateRange) (hits []MemoryHit, applied bool, err error) {
+	args := map[string]any{"collection": collection, "vector": vector, "k": k}
+	if rng != nil {
+		args["filter"] = map[string]any{"date": map[string]any{"from": rng.From, "to": rng.To}}
 	}
-	err := t.callTool(ctx, toolMemorySearch, map[string]any{
-		"collection": collection, "vector": vector, "k": k,
-	}, &out, nil)
-	return out.Results, err
+	var out struct {
+		Results       []MemoryHit     `json:"results"`
+		AppliedFilter json.RawMessage `json:"applied_filter"`
+	}
+	if err := t.callTool(ctx, toolMemorySearch, args, &out, nil); err != nil {
+		return nil, false, err
+	}
+	applied = len(out.AppliedFilter) > 0 && string(out.AppliedFilter) != "null"
+	return out.Results, applied, nil
 }
 
 // DriveSearch searches the drive. Each result line is "<docId> <title>".

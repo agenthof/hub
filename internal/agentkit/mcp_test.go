@@ -21,6 +21,9 @@ type mcpStub struct {
 	sse bool
 	// noID expects memory_upsert without the optional id argument.
 	noID bool
+	// filtered expects memory_search with the filter argument; echo makes the
+	// store answer with an applied_filter echo (an upgraded store).
+	filtered, echo bool
 
 	mu          sync.Mutex
 	initialized bool
@@ -119,11 +122,20 @@ func (s *mcpStub) tool(name string, args map[string]any) map[string]any {
 		}
 		return map[string]any{"content": []any{}, "structuredContent": map[string]any{"id": "doc1#0"}}
 	case "memory_search":
-		s.wantArgs(name, args, "collection", "vector", "k")
-		return map[string]any{"content": []any{}, "structuredContent": map[string]any{
+		if s.filtered {
+			s.wantArgs(name, args, "collection", "vector", "k", "filter")
+		} else {
+			s.wantArgs(name, args, "collection", "vector", "k")
+		}
+		sc := map[string]any{
 			"results": []any{
 				map[string]any{"id": "doc1#0", "score": 0.9, "text": "chunk one", "metadata": map[string]any{"source": "d1", "date": "2026-09-14"}},
-				map[string]any{"id": "doc2#1", "score": 0.5, "text": "chunk two", "metadata": map[string]any{}}}}}
+				map[string]any{"id": "doc2#1", "score": 0.5, "text": "chunk two", "metadata": map[string]any{}}}}
+		if s.echo {
+			sc["applied_filter"] = map[string]any{"date": map[string]any{"from": "2026-10-01", "to": "2026-10-31"}}
+			sc["count"] = 2
+		}
+		return map[string]any{"content": []any{}, "structuredContent": sc}
 	case "search":
 		s.wantArgs(name, args, "query")
 		return text("d1 Entitlements sync\nd2 Token handling sync\n\n")
@@ -292,5 +304,52 @@ func TestMemoryUpsertOmitsEmptyID(t *testing.T) {
 	}
 	if _, ok := stub.lastArgs["id"]; ok {
 		t.Fatalf("empty id was sent: %v", stub.lastArgs)
+	}
+}
+
+func TestMemorySearchFilteredSendsFilterAndDetectsEcho(t *testing.T) {
+	rng := &DateRange{From: "2026-10-01", To: "2026-10-31"}
+	for _, tc := range []struct {
+		name        string
+		echo        bool
+		wantApplied bool
+	}{
+		{"upgraded store echoes the filter", true, true},
+		{"un-upgraded store ignores the filter", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &mcpStub{t: t, filtered: true, echo: tc.echo}
+			srv := httptest.NewServer(stub)
+			defer srv.Close()
+			client := NewToolClient(srv.Client(), srv.URL, "tok")
+			hits, applied, err := client.MemorySearchFiltered(context.Background(), "meetings", []float32{1, 2}, 2, rng)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(hits) != 2 || hits[0].ID != "doc1#0" {
+				t.Fatalf("hits = %+v", hits)
+			}
+			if applied != tc.wantApplied {
+				t.Fatalf("applied = %v, want %v", applied, tc.wantApplied)
+			}
+			want := map[string]any{"date": map[string]any{"from": "2026-10-01", "to": "2026-10-31"}}
+			if got := stub.lastArgs["filter"]; !reflect.DeepEqual(got, want) {
+				t.Fatalf("filter arg = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestMemorySearchFilteredNilRangeSendsNoFilter(t *testing.T) {
+	stub := &mcpStub{t: t}
+	srv := httptest.NewServer(stub)
+	defer srv.Close()
+	client := NewToolClient(srv.Client(), srv.URL, "tok")
+	_, applied, err := client.MemorySearchFiltered(context.Background(), "meetings", []float32{1, 2}, 2, nil)
+	if err != nil || applied {
+		t.Fatalf("applied = %v, err = %v", applied, err)
+	}
+	if _, ok := stub.lastArgs["filter"]; ok {
+		t.Fatalf("filter sent for nil range: %v", stub.lastArgs)
 	}
 }

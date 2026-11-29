@@ -177,7 +177,10 @@ func ingest(ctx context.Context, client *http.Client, proxyURL, runToken string,
 				return fail("embed %s#%d: %v", hit.ID, i, err)
 			}
 			id := fmt.Sprintf("%s#%d", hit.ID, i)
-			md := map[string]any{"source": hit.ID, "chunk_index": i, "date": date}
+			md := map[string]any{"source": hit.ID, "chunk_index": i}
+			if date != "" {
+				md["date"] = date
+			}
 			if _, err := tc.MemoryUpsert(ctx, collection, id, text, vec, md); err != nil {
 				return fail("upsert %s: %v", id, err)
 			}

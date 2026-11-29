@@ -1,4 +1,4 @@
-// Command rag-research answers a question from the meeting notes held in the
+// Command rag-research answers a question from the notes held in the
 // governed memory store, extended with the model's own general knowledge. It
 // embeds the question, reads the nearest stored passages (memory_search only;
 // it cannot write) and always asks the model to answer, grounding in the
@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/agenthof/hub/internal/agentkit"
 )
@@ -26,9 +27,12 @@ const (
 	k = 5
 )
 
+// clock supplies "now" for resolving relative dates in a question; tests override it.
+var clock = func() time.Time { return time.Now().UTC() }
+
 // systemPrompt is the static instruction. It never contains retrieved text.
 // It permits the model's own knowledge alongside the passages.
-const systemPrompt = "You answer questions about meeting notes. " +
+const systemPrompt = "You answer questions about notes. " +
 	"Answer using BOTH the passages supplied in the user message AND your own general knowledge. " +
 	"Ground your answer in the passages and cite their source and date when they are relevant. " +
 	"Make clear which parts come from the notes and which from general knowledge. " +
@@ -72,7 +76,8 @@ func research(ctx context.Context, client *http.Client, proxyURL, runToken strin
 	if err != nil {
 		return fail("embed question: %v", err)
 	}
-	hits, err := agentkit.NewToolClient(client, proxyURL, runToken).MemorySearch(ctx, collection, qvec, k)
+	rng, label, failed := agentkit.ExtractDateRange(ctx, client, proxyURL, runToken, chatModel, req.Input, clock())
+	hits, applied, err := agentkit.NewToolClient(client, proxyURL, runToken).MemorySearchFiltered(ctx, collection, qvec, k, rng)
 	if err != nil {
 		return fail("memory search: %v", err)
 	}
@@ -83,7 +88,7 @@ func research(ctx context.Context, client *http.Client, proxyURL, runToken strin
 	if err != nil {
 		return fail("chat: %v", err)
 	}
-	return agentkit.Result{Artifact: reply, Success: true}
+	return agentkit.Result{Artifact: reply + "\n\n" + agentkit.Disclosure(rng, applied, failed, label), Success: true}
 }
 
 func main() {
