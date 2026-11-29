@@ -11,7 +11,7 @@
 #   ENGINE_DIR    path to an agenthof engine checkout at the pinned commit;
 #                 the binary is built from it when AGENTHOF_BIN is unset
 #
-# Pinned engine commit: c6a080120b810bef67668425082c0526bebf0831
+# Pinned engine commit: fab90730131c00fb9554d56c00ce022b9b39c06f
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
