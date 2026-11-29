@@ -164,11 +164,14 @@ func TestIngestIdsMetadataAndCounts(t *testing.T) {
 	if m := byID["n1#1"].Metadata; m["source"] != "n1" || m["chunk_index"] != float64(1) || m["date"] != "2026-09-14" {
 		t.Errorf("n1#1 metadata = %v", m)
 	}
-	if m := byID["n2#0"].Metadata; m["date"] != "" || m["source"] != "n2" {
+	if m := byID["n2#0"].Metadata; m["source"] != "n2" {
 		t.Errorf("undated metadata = %v", m)
 	}
-	if m := byID["n3#0"].Metadata; m["date"] != "" {
-		t.Errorf("garbled-date metadata = %v", m)
+	// An empty date is invalid under a datetime index: the key must be absent.
+	for _, id := range []string{"n2#0", "n2#1", "n3#0", "n3#1"} {
+		if _, ok := byID[id].Metadata["date"]; ok {
+			t.Errorf("%s: undated chunk carries a date key: %v", id, byID[id].Metadata)
+		}
 	}
 	undated := 4 // n2 (2 chunks) + n3 (2 chunks)
 	want := fmt.Sprintf("indexed %d chunks (%d undated)", len(s.upserts), undated)
