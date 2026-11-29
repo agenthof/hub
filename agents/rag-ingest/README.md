@@ -15,8 +15,13 @@ model `embed`. It then stores each chunk in the `memory` tool's collection
 `notes` with the id `<documentId>#<chunkIndex>` and the metadata `source`,
 `chunk_index`, and `date`.
 
-The result is `indexed N chunks (M undated)`, where N is the number of chunks
-stored and M is the number of those chunks whose note had no parseable date.
+The result is `indexed N chunks (M undated, K skipped)`, where N is the number
+of chunks stored, M is the number of those chunks whose note had no parseable
+date, and K is the number of NOTES skipped. A note is skipped when it could not
+be read, or when it is empty or has no indexable content. The skipped note's id
+and the reason go to the agent's stderr, and a note that could not be read still
+leaves a failed read in the run ledger. A cancelled run, an embedding or store
+failure, or a run in which no note could be indexed at all fails instead.
 Re-running overwrites the same ids, so repeated runs do not duplicate chunks.
 
 ## Operator setup
@@ -51,7 +56,7 @@ Replace `<tag>` with a release tag of this repository, and see
 - The Drive search is expected to return one hit per line as
   `<documentId> <title>`, the shape the reference Drive tool returns. A Drive
   server that returns a different shape may not be parsed, and a hit that
-  cannot be read as a document ends the run, after any chunks already stored.
+  cannot be read as a document is skipped and counted.
 - There is no delete. If a note is shortened or removed, its old chunks remain
   in the store and can still surface in later retrieval.
 

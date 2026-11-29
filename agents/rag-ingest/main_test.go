@@ -33,6 +33,9 @@ type stand struct {
 	notes map[string]string // docId -> body
 	order []string          // docIds returned by search, in order
 
+	embedFail bool   // /v1/embeddings answers HTTP 500
+	onRead    func() // called after each readGoogleDoc is answered
+
 	mu      sync.Mutex
 	queries []string
 	upserts []upsert
@@ -44,6 +47,10 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/v1/embeddings" {
+		if s.embedFail {
+			http.Error(w, "embed down", http.StatusInternalServerError)
+			return
+		}
 		var b struct{ Model, Input string }
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		if b.Model != "embed" || b.Input == "" {
@@ -89,6 +96,9 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			reply(txt(sb.String()))
 		case "readGoogleDoc":
+			if s.onRead != nil {
+				defer s.onRead()
+			}
 			body, ok := s.notes[fmt.Sprint(args["documentId"])]
 			if !ok {
 				r := txt("not found")
@@ -174,7 +184,7 @@ func TestIngestIdsMetadataAndCounts(t *testing.T) {
 		}
 	}
 	undated := 4 // n2 (2 chunks) + n3 (2 chunks)
-	want := fmt.Sprintf("indexed %d chunks (%d undated)", len(s.upserts), undated)
+	want := fmt.Sprintf("indexed %d chunks (%d undated, %d skipped)", len(s.upserts), undated, 0)
 	if res.Artifact != want {
 		t.Errorf("artifact = %q, want %q", res.Artifact, want)
 	}
@@ -225,11 +235,83 @@ func TestIngestIdempotentIDs(t *testing.T) {
 	}
 }
 
-func TestIngestFailsClearly(t *testing.T) {
+func TestIngestSkipsUnreadable(t *testing.T) {
 	s, srv := newStand(t)
-	s.order = append(s.order, "ghost") // search hit with no readable doc
+	// A search hit with no readable doc, placed MID-order: a later real note
+	// must still be indexed, proving the loop continued past it.
+	s.order = []string{"n1", "ghost", "n2", "n3", "n4"}
 	res := run(t, srv)
-	if res.Success || !strings.Contains(res.Reason, "ghost") {
+	if !res.Success {
+		t.Fatalf("res = %+v", res)
+	}
+	have := map[string]bool{}
+	for _, u := range s.upserts {
+		if strings.HasPrefix(u.ID, "ghost#") {
+			t.Errorf("unreadable note was upserted: %s", u.ID)
+		}
+		have[u.ID] = true
+	}
+	for _, id := range []string{"n1#0", "n2#0", "n3#0", "n4#0"} {
+		if !have[id] {
+			t.Errorf("real note chunk %s missing", id)
+		}
+	}
+	want := fmt.Sprintf("indexed %d chunks (%d undated, %d skipped)", len(s.upserts), 4, 1)
+	if res.Artifact != want {
+		t.Errorf("artifact = %q, want %q", res.Artifact, want)
+	}
+}
+
+func TestIngestSkipsEmptyNote(t *testing.T) {
+	s, srv := newStand(t)
+	s.notes["empty"] = "   \n\n  "
+	s.order = []string{"n1", "empty", "n2", "n3", "n4"}
+	res := run(t, srv)
+	if !res.Success {
+		t.Fatalf("res = %+v", res)
+	}
+	for _, u := range s.upserts {
+		if strings.HasPrefix(u.ID, "empty#") {
+			t.Errorf("empty note was upserted: %s", u.ID)
+		}
+	}
+	want := fmt.Sprintf("indexed %d chunks (%d undated, %d skipped)", len(s.upserts), 4, 1)
+	if res.Artifact != want {
+		t.Errorf("artifact = %q, want %q", res.Artifact, want)
+	}
+}
+
+func TestIngestAllSkippedFails(t *testing.T) {
+	s, srv := newStand(t)
+	s.notes = map[string]string{}
+	res := run(t, srv)
+	if res.Success || !strings.Contains(res.Reason, "no note could be indexed") {
+		t.Errorf("res = %+v", res)
+	}
+	if len(s.upserts) != 0 {
+		t.Errorf("upserts = %v", ids(s.upserts))
+	}
+}
+
+func TestIngestCancelledReadAborts(t *testing.T) {
+	s, srv := newStand(t)
+	// The first read fails (unreadable note) while the context is cancelled, so
+	// the failed read must abort the run rather than count as a skip.
+	delete(s.notes, "n1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.onRead = cancel
+	res := ingest(ctx, srv.Client(), srv.URL+"/", "tok", agentkit.Request{})
+	if res.Success || !strings.Contains(res.Reason, "cancelled") {
+		t.Errorf("res = %+v", res)
+	}
+}
+
+func TestIngestEmbedFailureStillAborts(t *testing.T) {
+	s, srv := newStand(t)
+	s.embedFail = true
+	res := run(t, srv)
+	if res.Success || !strings.Contains(res.Reason, "embed") {
 		t.Errorf("res = %+v", res)
 	}
 }
