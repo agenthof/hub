@@ -301,16 +301,20 @@ func ExtractDateRange(ctx context.Context, client *http.Client, proxyURL, runTok
 		return nil, "", true
 	}
 	s := strings.TrimSpace(reply)
-	i, j := strings.IndexByte(s, '{'), strings.LastIndexByte(s, '}')
-	if i < 0 || j < i {
-		return nil, "", true
-	}
 	var got struct {
 		From *string `json:"from"`
 		To   *string `json:"to"`
 	}
-	if err := json.Unmarshal([]byte(s[i:j+1]), &got); err != nil {
-		return nil, "", true
+	if err := json.Unmarshal([]byte(s), &got); err != nil {
+		// Fallback: tolerate a code fence or prose around the JSON object.
+		i, j := strings.IndexByte(s, '{'), strings.LastIndexByte(s, '}')
+		if i < 0 || j < i {
+			return nil, "", true
+		}
+		got.From, got.To = nil, nil
+		if err := json.Unmarshal([]byte(s[i:j+1]), &got); err != nil {
+			return nil, "", true
+		}
 	}
 	if got.From == nil && got.To == nil {
 		return nil, "", false

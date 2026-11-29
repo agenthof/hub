@@ -300,6 +300,19 @@ func TestRetrieveExtractionFailureDiscloses(t *testing.T) {
 	}
 }
 
+func TestRetrieveBareNullExtractionIsNoWindow(t *testing.T) {
+	pinClock(t)
+	s, srv := newStand(t)
+	s.extractJSON = "null"
+	res := run(srv)
+	if !res.Success || !strings.HasSuffix(res.Artifact, "\n\nSearched all dates.") || strings.Contains(res.Artifact, "Could not read") {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(s.searches) != 1 || s.searches[0].Filter != nil {
+		t.Errorf("searches = %+v, want no filter", s.searches)
+	}
+}
+
 func TestRetrieveErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name string

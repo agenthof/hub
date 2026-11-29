@@ -374,6 +374,14 @@ func TestExtractFailureIsDistinct(t *testing.T) {
 	}
 }
 
+func TestExtractBareNullIsNoWindow(t *testing.T) {
+	srv := extractStub(t, "null", nil)
+	rng, label, failed := runExtract(t, srv, "summary of notes where JWT is mentioned")
+	if rng != nil || label != "" || failed {
+		t.Fatalf("got %+v %q failed=%v, want nil, empty, false", rng, label, failed)
+	}
+}
+
 func TestExtractWrongType(t *testing.T) {
 	srv := extractStub(t, `{"from":123}`, nil)
 	if rng, _, failed := runExtract(t, srv, "q"); rng != nil || !failed {
