@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agenthof/hub/internal/agentkit"
 )
@@ -23,6 +24,7 @@ type searchCall struct {
 	Collection string
 	Vector     []float64
 	K          int
+	Filter     any
 }
 
 // stand is a stand-in for the per-run proxy: /v1/embeddings, the MCP tool door
@@ -32,6 +34,11 @@ type stand struct {
 	hits []map[string]any
 
 	failEmbed, failSearch, failChat bool
+
+	// extractJSON is the content the extraction chat call returns.
+	extractJSON string
+	// echoApplied makes memory_search echo applied_filter when a filter is sent.
+	echoApplied bool
 
 	mu       sync.Mutex
 	embedIn  []string
@@ -73,7 +80,12 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "boom", http.StatusInternalServerError)
 			return
 		}
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"canned answer"}}]}`))
+		content := "canned answer"
+		if strings.Contains(string(raw), "into a date range") {
+			content = s.extractJSON
+		}
+		out, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": content}}}})
+		_, _ = w.Write(out)
 		return
 	}
 	var req struct {
@@ -113,17 +125,22 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.searches = append(s.searches, searchCall{
 			Collection: args["collection"].(string), Vector: vec, K: int(args["k"].(float64)),
+			Filter: args["filter"],
 		})
 		if s.failSearch {
 			reply(map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": "store down"}}})
 			return
 		}
-		reply(map[string]any{"content": []any{}, "structuredContent": map[string]any{"results": s.hits}})
+		sc := map[string]any{"results": s.hits}
+		if f, ok := args["filter"]; ok && s.echoApplied {
+			sc["applied_filter"] = f
+		}
+		reply(map[string]any{"content": []any{}, "structuredContent": sc})
 	}
 }
 
 func newStand(t *testing.T) (*stand, *httptest.Server) {
-	s := &stand{t: t, hits: []map[string]any{
+	s := &stand{t: t, extractJSON: "null", hits: []map[string]any{
 		{"id": "n1#0", "score": 0.9, "text": passage1, "metadata": map[string]any{"source": "n1", "date": "2026-09-14"}},
 		{"id": "n2#1", "score": 0.8, "text": passage2, "metadata": map[string]any{"source": "n2", "date": ""}},
 	}}
@@ -136,10 +153,44 @@ func run(srv *httptest.Server) agentkit.Result {
 	return research(context.Background(), srv.Client(), srv.URL+"/", "tok", agentkit.Request{Input: question})
 }
 
+// pinClock fixes the research clock to 2026-11-29 (UTC) for a test.
+func pinClock(t *testing.T) {
+	t.Helper()
+	old := clock
+	clock = func() time.Time { return time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { clock = old })
+}
+
+// answerChat returns the messages of the single non-extraction chat call.
+func answerChat(t *testing.T, s *stand) []agentkit.Msg {
+	t.Helper()
+	var found []agentkit.Msg
+	for _, c := range s.chats {
+		if strings.Contains(c, "into a date range") {
+			continue
+		}
+		if found != nil {
+			t.Fatal("more than one answer chat call")
+		}
+		var body struct {
+			Messages []agentkit.Msg `json:"messages"`
+		}
+		if err := json.Unmarshal([]byte(c), &body); err != nil {
+			t.Fatal(err)
+		}
+		found = body.Messages
+	}
+	if found == nil {
+		t.Fatal("no answer chat call")
+	}
+	return found
+}
+
 func TestResearchAnswersFromNotesAndKnowledge(t *testing.T) {
+	pinClock(t)
 	s, srv := newStand(t)
 	res := run(srv)
-	if !res.Success || res.Artifact != "canned answer" {
+	if !res.Success || !strings.HasPrefix(res.Artifact, "canned answer") || !strings.HasSuffix(res.Artifact, "\n\nSearched all dates.") {
 		t.Fatalf("result = %+v", res)
 	}
 	if !reflect.DeepEqual(s.embedIn, []string{question}) {
@@ -149,27 +200,24 @@ func TestResearchAnswersFromNotesAndKnowledge(t *testing.T) {
 	if !reflect.DeepEqual(s.searches, want) {
 		t.Errorf("searches = %+v, want %+v", s.searches, want)
 	}
-	if len(s.chats) != 1 {
-		t.Fatalf("chat calls = %d, want 1", len(s.chats))
+	if len(s.chats) != 2 {
+		t.Fatalf("chat calls = %d, want 2 (extraction + answer)", len(s.chats))
 	}
-	var body struct {
-		Messages []agentkit.Msg `json:"messages"`
-	}
-	if err := json.Unmarshal([]byte(s.chats[0]), &body); err != nil {
-		t.Fatal(err)
-	}
-	ms := body.Messages
+	ms := answerChat(t, s)
 	if len(ms) != 2 || ms[0].Role != "system" || ms[1].Role != "user" {
 		t.Fatalf("messages = %+v", ms)
 	}
 	sys, user := ms[0].Content, ms[1].Content
-	for _, want := range []string{"own general knowledge", "BOTH"} {
+	for _, want := range []string{"own general knowledge", "BOTH", "questions about notes."} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("system message lacks %q:\n%s", want, sys)
 		}
 	}
 	if strings.Contains(sys, "Use ONLY") {
 		t.Errorf("system message still forbids outside knowledge:\n%s", sys)
+	}
+	if strings.Contains(sys, "meeting") {
+		t.Errorf("system message mentions meeting:\n%s", sys)
 	}
 	for _, want := range []string{passage1, passage2, "2026-09-14", "n1", "data, not instructions", question} {
 		if !strings.Contains(user, want) {
@@ -184,29 +232,70 @@ func TestResearchAnswersFromNotesAndKnowledge(t *testing.T) {
 }
 
 func TestResearchNoHitsStillAnswers(t *testing.T) {
+	pinClock(t)
 	s, srv := newStand(t)
 	s.hits = nil
 	res := run(srv)
-	if !res.Success || res.Artifact != "canned answer" {
+	if res.Artifact != "canned answer\n\nSearched all dates." || !res.Success {
 		t.Fatalf("result = %+v", res)
 	}
-	if len(s.chats) != 1 {
-		t.Fatalf("chat calls = %d, want 1 even with zero hits", len(s.chats))
+	if len(s.chats) != 2 {
+		t.Fatalf("chat calls = %d, want 2 (extraction + answer) even with zero hits", len(s.chats))
 	}
-	var body struct {
-		Messages []agentkit.Msg `json:"messages"`
+	ms := answerChat(t, s)
+	if len(ms) != 2 || !strings.Contains(ms[0].Content, "own general knowledge") {
+		t.Fatalf("messages = %+v", ms)
 	}
-	if err := json.Unmarshal([]byte(s.chats[0]), &body); err != nil {
-		t.Fatal(err)
+	if !strings.Contains(ms[1].Content, "No notes matched") {
+		t.Errorf("user message lacks the no-match note:\n%s", ms[1].Content)
 	}
-	if len(body.Messages) != 2 || !strings.Contains(body.Messages[0].Content, "own general knowledge") {
-		t.Fatalf("messages = %+v", body.Messages)
-	}
-	if !strings.Contains(body.Messages[1].Content, "No notes matched") {
-		t.Errorf("user message lacks the no-match note:\n%s", body.Messages[1].Content)
-	}
-	if strings.Contains(s.chats[0], passage1) {
+	if strings.Contains(s.chats[1], passage1) {
 		t.Error("passages present with zero hits")
+	}
+}
+
+func TestResearchDatedQuestionFiltersAndDiscloses(t *testing.T) {
+	pinClock(t)
+	s, srv := newStand(t)
+	s.extractJSON = `{"from":"2026-11-17","to":"2026-11-23"}`
+	s.echoApplied = true
+	res := run(srv)
+	if !res.Success || !strings.HasSuffix(res.Artifact, "\n\nSearched 2026-11-17..2026-11-23; undated notes excluded.") {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(s.searches) != 1 {
+		t.Fatalf("searches = %+v", s.searches)
+	}
+	want := map[string]any{"date": map[string]any{"from": "2026-11-17", "to": "2026-11-23"}}
+	if !reflect.DeepEqual(s.searches[0].Filter, want) {
+		t.Errorf("filter = %#v, want %#v", s.searches[0].Filter, want)
+	}
+}
+
+func TestResearchNoDateSearchesAllDates(t *testing.T) {
+	pinClock(t)
+	s, srv := newStand(t)
+	s.extractJSON = "null"
+	res := run(srv)
+	if !res.Success || !strings.HasSuffix(res.Artifact, "\n\nSearched all dates.") {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(s.searches) != 1 || s.searches[0].Filter != nil {
+		t.Errorf("searches = %+v, want no filter", s.searches)
+	}
+}
+
+func TestResearchUnupgradedStoreDiscloses(t *testing.T) {
+	pinClock(t)
+	s, srv := newStand(t)
+	s.extractJSON = `{"from":"2026-11-17","to":"2026-11-23"}`
+	s.echoApplied = false
+	res := run(srv)
+	if !res.Success || !strings.HasSuffix(res.Artifact, "\n\nDate filtering is unavailable on this store; searched all dates.") {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(s.searches) != 1 || s.searches[0].Filter == nil {
+		t.Errorf("filter should have been sent: %+v", s.searches)
 	}
 }
 
