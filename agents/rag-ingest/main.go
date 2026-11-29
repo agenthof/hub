@@ -151,6 +151,14 @@ func splitWords(s string, max int) []string {
 	return out
 }
 
+// truncate returns s cut to at most n bytes.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
 // ingest indexes every note the Drive query finds and reports
 // "indexed N chunks (M undated, K skipped)". N counts chunks upserted across all
 // notes; M counts CHUNKS (not notes) whose note has no parseable date; K counts
@@ -170,7 +178,10 @@ func ingest(ctx context.Context, client *http.Client, proxyURL, runToken string,
 	for _, hit := range hits {
 		body, err := tc.DriveRead(ctx, hit.ID)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "rag-ingest: skipped %s: unreadable: %v\n", hit.ID, err)
+			if ctx.Err() != nil {
+				return fail("ingest cancelled reading %s: %v", hit.ID, ctx.Err())
+			}
+			fmt.Fprintf(os.Stderr, "rag-ingest: skipped %s: unreadable: %q\n", hit.ID, truncate(err.Error(), 200))
 			skipped++
 			continue
 		}
@@ -199,6 +210,9 @@ func ingest(ctx context.Context, client *http.Client, proxyURL, runToken string,
 				undated++
 			}
 		}
+	}
+	if len(hits) > 0 && total == 0 {
+		return fail("no note could be indexed (%d skipped)", skipped)
 	}
 	return agentkit.Result{Artifact: fmt.Sprintf("indexed %d chunks (%d undated, %d skipped)", total, undated, skipped), Success: true}
 }

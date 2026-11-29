@@ -33,7 +33,8 @@ type stand struct {
 	notes map[string]string // docId -> body
 	order []string          // docIds returned by search, in order
 
-	embedFail bool // /v1/embeddings answers HTTP 500
+	embedFail bool   // /v1/embeddings answers HTTP 500
+	onRead    func() // called after each readGoogleDoc is answered
 
 	mu      sync.Mutex
 	queries []string
@@ -95,6 +96,9 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			reply(txt(sb.String()))
 		case "readGoogleDoc":
+			if s.onRead != nil {
+				defer s.onRead()
+			}
 			body, ok := s.notes[fmt.Sprint(args["documentId"])]
 			if !ok {
 				r := txt("not found")
@@ -233,7 +237,9 @@ func TestIngestIdempotentIDs(t *testing.T) {
 
 func TestIngestSkipsUnreadable(t *testing.T) {
 	s, srv := newStand(t)
-	s.order = append(s.order, "ghost") // search hit with no readable doc
+	// A search hit with no readable doc, placed MID-order: a later real note
+	// must still be indexed, proving the loop continued past it.
+	s.order = []string{"n1", "ghost", "n2", "n3", "n4"}
 	res := run(t, srv)
 	if !res.Success {
 		t.Fatalf("res = %+v", res)
@@ -250,15 +256,16 @@ func TestIngestSkipsUnreadable(t *testing.T) {
 			t.Errorf("real note chunk %s missing", id)
 		}
 	}
-	if !strings.HasSuffix(res.Artifact, ", 1 skipped)") {
-		t.Errorf("artifact = %q", res.Artifact)
+	want := fmt.Sprintf("indexed %d chunks (%d undated, %d skipped)", len(s.upserts), 4, 1)
+	if res.Artifact != want {
+		t.Errorf("artifact = %q, want %q", res.Artifact, want)
 	}
 }
 
 func TestIngestSkipsEmptyNote(t *testing.T) {
 	s, srv := newStand(t)
 	s.notes["empty"] = "   \n\n  "
-	s.order = append(s.order, "empty")
+	s.order = []string{"n1", "empty", "n2", "n3", "n4"}
 	res := run(t, srv)
 	if !res.Success {
 		t.Fatalf("res = %+v", res)
@@ -268,8 +275,35 @@ func TestIngestSkipsEmptyNote(t *testing.T) {
 			t.Errorf("empty note was upserted: %s", u.ID)
 		}
 	}
-	if !strings.HasSuffix(res.Artifact, ", 1 skipped)") {
-		t.Errorf("artifact = %q", res.Artifact)
+	want := fmt.Sprintf("indexed %d chunks (%d undated, %d skipped)", len(s.upserts), 4, 1)
+	if res.Artifact != want {
+		t.Errorf("artifact = %q, want %q", res.Artifact, want)
+	}
+}
+
+func TestIngestAllSkippedFails(t *testing.T) {
+	s, srv := newStand(t)
+	s.notes = map[string]string{}
+	res := run(t, srv)
+	if res.Success || !strings.Contains(res.Reason, "no note could be indexed") {
+		t.Errorf("res = %+v", res)
+	}
+	if len(s.upserts) != 0 {
+		t.Errorf("upserts = %v", ids(s.upserts))
+	}
+}
+
+func TestIngestCancelledReadAborts(t *testing.T) {
+	s, srv := newStand(t)
+	// The first read fails (unreadable note) while the context is cancelled, so
+	// the failed read must abort the run rather than count as a skip.
+	delete(s.notes, "n1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.onRead = cancel
+	res := ingest(ctx, srv.Client(), srv.URL+"/", "tok", agentkit.Request{})
+	if res.Success || !strings.Contains(res.Reason, "cancelled") {
+		t.Errorf("res = %+v", res)
 	}
 }
 
