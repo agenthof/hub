@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -275,5 +276,99 @@ func TestEmbedOnceOverUnixSocket(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, []float32{1, 2}) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+// extractStub serves a chat stand-in that replies with reply and records the
+// last request body.
+func extractStub(t *testing.T, reply string, body *map[string]any) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if body != nil {
+			var m map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+				t.Error(err)
+			}
+			*body = m
+		}
+		out, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": reply}}}})
+		_, _ = w.Write(out)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+var extractNow = time.Date(2026, 11, 29, 15, 4, 5, 0, time.UTC)
+
+func runExtract(t *testing.T, srv *httptest.Server, q string) (*DateRange, string) {
+	t.Helper()
+	return ExtractDateRange(context.Background(), srv.Client(), srv.URL, "tok", "m", q, extractNow)
+}
+
+func TestExtractNullForNoTimeWindow(t *testing.T) {
+	var body map[string]any
+	srv := extractStub(t, `{"from":null,"to":null}`, &body)
+	rng, label := runExtract(t, srv, "summary of notes where JWT is mentioned")
+	if rng != nil || label != "" {
+		t.Fatalf("got %+v %q, want nil, empty", rng, label)
+	}
+	if temp, ok := body["temperature"].(float64); !ok || temp != 0 {
+		t.Fatalf("temperature = %v (present=%v), want 0", body["temperature"], ok)
+	}
+	msgs, _ := body["messages"].([]any)
+	if len(msgs) != 2 {
+		t.Fatalf("messages = %v", body["messages"])
+	}
+	sys, _ := msgs[0].(map[string]any)
+	if sys["role"] != "system" || !strings.Contains(sys["content"].(string), "2026-11-29") {
+		t.Fatalf("system message = %v", sys)
+	}
+	usr, _ := msgs[1].(map[string]any)
+	if usr["role"] != "user" || usr["content"] != "summary of notes where JWT is mentioned" {
+		t.Fatalf("user message = %v", usr)
+	}
+}
+
+func TestExtractTwoSided(t *testing.T) {
+	srv := extractStub(t, `{"from":"2026-11-17","to":"2026-11-23"}`, nil)
+	rng, label := runExtract(t, srv, "last week")
+	if rng == nil || *rng != (DateRange{From: "2026-11-17", To: "2026-11-23"}) || label != "2026-11-17..2026-11-23" {
+		t.Fatalf("got %+v %q", rng, label)
+	}
+}
+
+func TestExtractOneSidedFilled(t *testing.T) {
+	srv := extractStub(t, `{"from":"2026-10-01","to":null}`, nil)
+	rng, label := runExtract(t, srv, "since October")
+	if rng == nil || *rng != (DateRange{From: "2026-10-01", To: "2026-11-29"}) || label != "from 2026-10-01 onward" {
+		t.Fatalf("got %+v %q", rng, label)
+	}
+	srv = extractStub(t, `{"from":null,"to":"2026-09-30"}`, nil)
+	rng, label = runExtract(t, srv, "before October")
+	if rng == nil || *rng != (DateRange{From: "1970-01-01", To: "2026-09-30"}) || label != "up to 2026-09-30" {
+		t.Fatalf("got %+v %q", rng, label)
+	}
+}
+
+func TestExtractInvalidFallsBack(t *testing.T) {
+	for _, reply := range []string{
+		`not json at all`,
+		`{"from":"nope"}`,
+		`{"from":"2026-12-01","to":"2026-01-01"}`,
+		`{"from":"2026-11-01","to":"2026-12-05"}`,
+		`{"from":"1969-12-31","to":"2026-01-01"}`,
+	} {
+		srv := extractStub(t, reply, nil)
+		if rng, label := runExtract(t, srv, "q"); rng != nil || label != "" {
+			t.Errorf("reply %q: got %+v %q, want nil, empty", reply, rng, label)
+		}
+	}
+	// Transport failure also falls back.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	if rng, label := runExtract(t, srv, "q"); rng != nil || label != "" {
+		t.Errorf("500: got %+v %q", rng, label)
 	}
 }
