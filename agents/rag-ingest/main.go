@@ -152,8 +152,10 @@ func splitWords(s string, max int) []string {
 }
 
 // ingest indexes every note the Drive query finds and reports
-// "indexed N chunks (M undated)". N counts chunks upserted across all notes;
-// M counts CHUNKS (not notes) whose note has no parseable date. It is separate
+// "indexed N chunks (M undated, K skipped)". N counts chunks upserted across all
+// notes; M counts CHUNKS (not notes) whose note has no parseable date; K counts
+// notes skipped because they were unreadable or had no content. Embed and upsert
+// failures still abort the run. It is separate
 // from the Serve callback so tests can drive it against a stand-in proxy.
 func ingest(ctx context.Context, client *http.Client, proxyURL, runToken string, _ agentkit.Request) agentkit.Result {
 	fail := func(format string, a ...any) agentkit.Result {
@@ -164,14 +166,22 @@ func ingest(ctx context.Context, client *http.Client, proxyURL, runToken string,
 	if err != nil {
 		return fail("drive search: %v", err)
 	}
-	total, undated := 0, 0
+	total, undated, skipped := 0, 0, 0
 	for _, hit := range hits {
 		body, err := tc.DriveRead(ctx, hit.ID)
 		if err != nil {
-			return fail("drive read %s: %v", hit.ID, err)
+			fmt.Fprintf(os.Stderr, "rag-ingest: skipped %s: unreadable: %v\n", hit.ID, err)
+			skipped++
+			continue
+		}
+		chunks := chunk(body, maxChunk)
+		if len(chunks) == 0 {
+			fmt.Fprintf(os.Stderr, "rag-ingest: skipped %s: no indexable content\n", hit.ID)
+			skipped++
+			continue
 		}
 		date := parseDate(body)
-		for i, text := range chunk(body, maxChunk) {
+		for i, text := range chunks {
 			vec, err := agentkit.EmbedOnce(ctx, client, proxyURL, runToken, embedModel, text)
 			if err != nil {
 				return fail("embed %s#%d: %v", hit.ID, i, err)
@@ -190,7 +200,7 @@ func ingest(ctx context.Context, client *http.Client, proxyURL, runToken string,
 			}
 		}
 	}
-	return agentkit.Result{Artifact: fmt.Sprintf("indexed %d chunks (%d undated)", total, undated), Success: true}
+	return agentkit.Result{Artifact: fmt.Sprintf("indexed %d chunks (%d undated, %d skipped)", total, undated, skipped), Success: true}
 }
 
 func main() {

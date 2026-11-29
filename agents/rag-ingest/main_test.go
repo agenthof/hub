@@ -33,6 +33,8 @@ type stand struct {
 	notes map[string]string // docId -> body
 	order []string          // docIds returned by search, in order
 
+	embedFail bool // /v1/embeddings answers HTTP 500
+
 	mu      sync.Mutex
 	queries []string
 	upserts []upsert
@@ -44,6 +46,10 @@ func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/v1/embeddings" {
+		if s.embedFail {
+			http.Error(w, "embed down", http.StatusInternalServerError)
+			return
+		}
 		var b struct{ Model, Input string }
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		if b.Model != "embed" || b.Input == "" {
@@ -174,7 +180,7 @@ func TestIngestIdsMetadataAndCounts(t *testing.T) {
 		}
 	}
 	undated := 4 // n2 (2 chunks) + n3 (2 chunks)
-	want := fmt.Sprintf("indexed %d chunks (%d undated)", len(s.upserts), undated)
+	want := fmt.Sprintf("indexed %d chunks (%d undated, %d skipped)", len(s.upserts), undated, 0)
 	if res.Artifact != want {
 		t.Errorf("artifact = %q, want %q", res.Artifact, want)
 	}
@@ -225,11 +231,53 @@ func TestIngestIdempotentIDs(t *testing.T) {
 	}
 }
 
-func TestIngestFailsClearly(t *testing.T) {
+func TestIngestSkipsUnreadable(t *testing.T) {
 	s, srv := newStand(t)
 	s.order = append(s.order, "ghost") // search hit with no readable doc
 	res := run(t, srv)
-	if res.Success || !strings.Contains(res.Reason, "ghost") {
+	if !res.Success {
+		t.Fatalf("res = %+v", res)
+	}
+	have := map[string]bool{}
+	for _, u := range s.upserts {
+		if strings.HasPrefix(u.ID, "ghost#") {
+			t.Errorf("unreadable note was upserted: %s", u.ID)
+		}
+		have[u.ID] = true
+	}
+	for _, id := range []string{"n1#0", "n2#0", "n3#0", "n4#0"} {
+		if !have[id] {
+			t.Errorf("real note chunk %s missing", id)
+		}
+	}
+	if !strings.HasSuffix(res.Artifact, ", 1 skipped)") {
+		t.Errorf("artifact = %q", res.Artifact)
+	}
+}
+
+func TestIngestSkipsEmptyNote(t *testing.T) {
+	s, srv := newStand(t)
+	s.notes["empty"] = "   \n\n  "
+	s.order = append(s.order, "empty")
+	res := run(t, srv)
+	if !res.Success {
+		t.Fatalf("res = %+v", res)
+	}
+	for _, u := range s.upserts {
+		if strings.HasPrefix(u.ID, "empty#") {
+			t.Errorf("empty note was upserted: %s", u.ID)
+		}
+	}
+	if !strings.HasSuffix(res.Artifact, ", 1 skipped)") {
+		t.Errorf("artifact = %q", res.Artifact)
+	}
+}
+
+func TestIngestEmbedFailureStillAborts(t *testing.T) {
+	s, srv := newStand(t)
+	s.embedFail = true
+	res := run(t, srv)
+	if res.Success || !strings.Contains(res.Reason, "embed") {
 		t.Errorf("res = %+v", res)
 	}
 }
