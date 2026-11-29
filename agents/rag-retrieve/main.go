@@ -1,4 +1,4 @@
-// Command rag-retrieve answers a question strictly from the meeting notes held
+// Command rag-retrieve answers a question strictly from the notes held
 // in the governed memory store. It embeds the question, reads the nearest
 // stored passages (memory_search only; it cannot write) and asks the model to
 // answer from those passages alone, or to say the answer is not in the notes.
@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/agenthof/hub/internal/agentkit"
 )
@@ -27,8 +28,23 @@ const (
 	notInNotes = "That is NOT IN THE NOTES."
 )
 
+// clock supplies "now" for resolving relative dates in a question; tests override it.
+var clock = func() time.Time { return time.Now().UTC() }
+
+// disclosure states, in one line, which dates the search covered.
+func disclosure(rng *agentkit.DateRange, applied bool, label string) string {
+	switch {
+	case rng == nil:
+		return "Searched all dates."
+	case !applied:
+		return "Date filtering is unavailable on this store; searched all dates."
+	default:
+		return "Searched " + label + "; undated notes excluded."
+	}
+}
+
 // systemPrompt is the static instruction. It never contains retrieved text.
-const systemPrompt = "You answer questions about meeting notes. Use ONLY the passages " +
+const systemPrompt = "You answer questions about notes. Use ONLY the passages " +
 	"supplied in the user message. If they do not contain the answer, reply that it is " +
 	"NOT IN THE NOTES; never guess, never add facts from elsewhere, never invent. " +
 	"Cite the source and date of the passage you rely on."
@@ -64,12 +80,14 @@ func retrieve(ctx context.Context, client *http.Client, proxyURL, runToken strin
 	if err != nil {
 		return fail("embed question: %v", err)
 	}
-	hits, err := agentkit.NewToolClient(client, proxyURL, runToken).MemorySearch(ctx, collection, qvec, k)
+	rng, label := agentkit.ExtractDateRange(ctx, client, proxyURL, runToken, chatModel, req.Input, clock())
+	hits, applied, err := agentkit.NewToolClient(client, proxyURL, runToken).MemorySearchFiltered(ctx, collection, qvec, k, rng)
 	if err != nil {
 		return fail("memory search: %v", err)
 	}
+	note := disclosure(rng, applied, label)
 	if len(hits) == 0 {
-		return agentkit.Result{Artifact: notInNotes, Success: true}
+		return agentkit.Result{Artifact: notInNotes + "\n\n" + note, Success: true}
 	}
 	reply, err := agentkit.ChatOnce(ctx, client, proxyURL, runToken, chatModel, []agentkit.Msg{
 		{Role: "system", Content: systemPrompt},
@@ -78,7 +96,7 @@ func retrieve(ctx context.Context, client *http.Client, proxyURL, runToken strin
 	if err != nil {
 		return fail("chat: %v", err)
 	}
-	return agentkit.Result{Artifact: reply, Success: true}
+	return agentkit.Result{Artifact: reply + "\n\n" + note, Success: true}
 }
 
 func main() {
