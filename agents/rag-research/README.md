@@ -1,18 +1,22 @@
 # rag-research
 
-An agent that answers from the indexed meeting notes plus the model's own
-general knowledge. It reads the memory store and makes one chat call per run;
-it cannot write to the store and does not read Drive.
+An agent that answers from the indexed notes plus the model's own general
+knowledge. It reads the memory store (it cannot write, and does not read
+Drive), narrows the search to any date range the question names, and always
+answers.
 
 ## What it does
 
 The retrieval is the same as rag-retrieve: the agent embeds the run input (the
-question) through the logical embeddings model `embed`, searches the `memory`
-collection `notes` for the top 5 most similar chunks, and makes one chat call
-through the logical model `chat` with the passages carried in the user message.
-Here the instruction permits the model to draw on its own general knowledge in
-addition to the notes, to make clear which parts come from which, and to say so
-when the notes do not cover a detail. It answers even when no notes match.
+question) through the logical embeddings model `embed`, reads any date range the
+question names with a short model call (filtering the search and excluding
+undated notes when it finds one), searches the `memory` collection `notes` for
+the top 5 most similar chunks, and makes one chat call through the logical model
+`chat` with the passages carried in the user message. Here the instruction
+permits the model to draw on its own general knowledge in addition to the notes,
+to make clear which parts come from which, and to say so when the notes do not
+cover a detail. It answers even when no notes match, and every answer ends with
+a line disclosing which date window was searched.
 
 ## Operator setup
 

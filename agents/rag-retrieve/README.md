@@ -1,20 +1,25 @@
 # rag-retrieve
 
-An agent that answers a question strictly from the indexed meeting notes. It
-reads the memory store and makes one chat call per run; it cannot write to the
-store and does not read Drive.
+An agent that answers a question strictly from the indexed notes. It reads the
+memory store (it cannot write, and does not read Drive), narrows the search to
+any date range the question names, and answers only from the retrieved
+passages.
 
 ## What it does
 
 The agent embeds the run input (the question) through the logical embeddings
-model `embed` and searches the `memory` collection `notes` for the most similar
-chunks (the top 5). It then makes one chat call through the logical model
-`chat`. The retrieved passages are carried in the user message, and the model
-is instructed to answer using only those passages, citing their source and
-date, and to say the answer is not in the notes rather than invent one.
+model `embed`. It first makes a short model call to read any date range the
+question names ("last week", "since October"); when it finds one, the memory
+search is filtered to that range and undated notes are excluded. It searches
+the `memory` collection `notes` for the most similar chunks (the top 5), then
+makes one chat call through the logical model `chat`. The retrieved passages
+are carried in the user message, and the model is instructed to answer using
+only those passages, citing their source and date, and to say the answer is not
+in the notes rather than invent one. Every answer ends with a line disclosing
+which date window was searched.
 
-If nothing matches, the agent answers that it is not in the notes without
-calling the model.
+If nothing matches, the agent says the answer is not in the notes — and still
+discloses the date window it searched.
 
 ## Operator setup
 
