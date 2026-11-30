@@ -23,7 +23,16 @@ fi
 
 forbidden=("/Use""rs/" "/ho""me/" "$root")
 
-for agent in generic-chat router-chat rag-ingest rag-retrieve rag-research; do
+# The agent set is the committed cards, not a frozen list, so a new agent is
+# checked automatically (mirrors ci.yml's setup job and enroll-check.sh).
+shopt -s nullglob
+agents=()
+for d in "$root"/agents/*/card.json; do agents+=("$(basename "$(dirname "$d")")"); done
+if [ "${#agents[@]}" -eq 0 ]; then
+  echo "FAIL: no agent cards found under agents/*/card.json" >&2
+  exit 1
+fi
+for agent in "${agents[@]}"; do
   for t in "${targets[@]}"; do
     goos=${t%/*}
     goarch=${t#*/}
