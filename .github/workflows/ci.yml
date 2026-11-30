@@ -74,6 +74,8 @@ jobs:
             echo "git grep failed (exit $rc)" >&2
             exit "$rc"
           fi
+      - name: license-check
+        run: scripts/license-check.sh
 
   setup:
     runs-on: ubuntu-latest
