@@ -75,13 +75,35 @@ jobs:
             exit "$rc"
           fi
 
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      agents: ${{ steps.list.outputs.agents }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: list every committed agent
+        id: list
+        run: |
+          # Mirror the cards job: every agents/*/card.json is a signed agent,
+          # so every one must be reproducibility-checked too.
+          shopt -s nullglob
+          agents=$(for d in agents/*/card.json; do basename "$(dirname "$d")"; done | jq -R . | jq -cs .)
+          if [ "$agents" = "[]" ]; then
+            echo "no agent cards found under agents/*/card.json" >&2
+            exit 1
+          fi
+          echo "agents=$agents" >> "$GITHUB_OUTPUT"
+          echo "reproducibility matrix agents: $agents"
+
   reproducible:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    needs: setup
     strategy:
       fail-fast: false
       matrix:
-        agent: [generic-chat, router-chat, rag-ingest, rag-retrieve, rag-research]
+        agent: ${{ fromJson(needs.setup.outputs.agents) }}
         target: [linux/amd64, darwin/arm64]
     steps:
       - uses: actions/checkout@v7
