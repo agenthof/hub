@@ -35,6 +35,9 @@ func FuzzSentences(f *testing.F) {
 	f.Add("   \n\t \n  ")
 	f.Add("no terminal punctuation here")
 	f.Add("e.g. a.b. c.\n\n?!")
+	f.Add("\xc2\n\x85")
+	f.Add("a\xc2\n\xa0b")
+	f.Add("\xe2\x80\n\x80")
 	f.Fuzz(func(t *testing.T, text string) {
 		segs := sentences(text)
 		pos := 0
@@ -49,6 +52,7 @@ func FuzzSentences(f *testing.F) {
 			}
 			pos += j + len(s)
 			joined.WriteString(s)
+			joined.WriteByte(' ') // keep fused invalid-UTF-8 fragments from forming a space rune
 		}
 		want := strings.Join(strings.Fields(text), "")
 		got := strings.Join(strings.Fields(joined.String()), "")
