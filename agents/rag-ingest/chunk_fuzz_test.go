@@ -1,0 +1,108 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// FuzzChunk checks that no chunk ever exceeds the byte budget, whatever the
+// document text.
+func FuzzChunk(f *testing.F) {
+	f.Add("A normal paragraph. It has two sentences.\n\nSecond paragraph here.", 40)
+	f.Add("", 10)
+	f.Add(strings.Repeat("x", 300), 7) // one token far longer than the budget
+	f.Add("a\n\n\n\nb\n\n\n\n\n\nc\r\n\r\nd", 3)
+	f.Add("one. two! three? four\nfive", 5)
+	f.Fuzz(func(t *testing.T, body string, max int) {
+		max = 1 + (max & 0x3ff) // a 0 budget would loop forever in splitWords
+		for i, c := range chunk(body, max) {
+			if len(c) > max {
+				t.Fatalf("chunk %d is %d bytes, over budget %d: %q", i, len(c), max, c)
+			}
+			if c == "" || c != strings.TrimSpace(c) {
+				t.Fatalf("chunk %d is empty or untrimmed: %q", i, c)
+			}
+		}
+	})
+}
+
+// FuzzSentences checks the segments are non-empty, trimmed, and cover the
+// input's non-whitespace content in order.
+func FuzzSentences(f *testing.F) {
+	f.Add("First one. Second one! Third? Fourth\nFifth")
+	f.Add("")
+	f.Add("   \n\t \n  ")
+	f.Add("no terminal punctuation here")
+	f.Add("e.g. a.b. c.\n\n?!")
+	f.Fuzz(func(t *testing.T, text string) {
+		segs := sentences(text)
+		pos := 0
+		var joined strings.Builder
+		for i, s := range segs {
+			if s == "" || s != strings.TrimSpace(s) {
+				t.Fatalf("segment %d is empty or untrimmed: %q", i, s)
+			}
+			j := strings.Index(text[pos:], s)
+			if j < 0 {
+				t.Fatalf("segment %d %q not found in order in input", i, s)
+			}
+			pos += j + len(s)
+			joined.WriteString(s)
+		}
+		want := strings.Join(strings.Fields(text), "")
+		got := strings.Join(strings.Fields(joined.String()), "")
+		if got != want {
+			t.Fatalf("segments lose or reorder content: got %q want %q", got, want)
+		}
+	})
+}
+
+// isValidDate independently checks for exactly YYYY-MM-DD with a real date.
+func isValidDate(s string) bool {
+	if len(s) != 10 || s[4] != '-' || s[7] != '-' {
+		return false
+	}
+	n := func(a, b int) (int, bool) {
+		v := 0
+		for _, c := range []byte(s[a:b]) {
+			if c < '0' || c > '9' {
+				return 0, false
+			}
+			v = v*10 + int(c-'0')
+		}
+		return v, true
+	}
+	y, ok1 := n(0, 4)
+	m, ok2 := n(5, 7)
+	d, ok3 := n(8, 10)
+	if !ok1 || !ok2 || !ok3 || m < 1 || m > 12 || d < 1 {
+		return false
+	}
+	dt := time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)
+	return dt.Day() == d && int(dt.Month()) == m
+}
+
+// FuzzParseDate checks the result is empty exactly when the first line is not
+// the header followed by a valid date, and otherwise is that date.
+func FuzzParseDate(f *testing.F) {
+	f.Add("Meeting notes - 2026-03-04\nbody text")
+	f.Add("")
+	f.Add("Meeting notes - 2026-13-40\nbody")
+	f.Add("Intro\nMeeting notes - 2026-03-04")
+	f.Add("  Meeting notes -   2026-02-29  \nx")
+	f.Fuzz(func(t *testing.T, body string) {
+		got := parseDate(body)
+		first, _, _ := strings.Cut(body, "\n")
+		first = strings.TrimSpace(first)
+		want := ""
+		if strings.HasPrefix(first, headerPrefix) {
+			if rest := strings.TrimSpace(first[len(headerPrefix):]); isValidDate(rest) {
+				want = rest
+			}
+		}
+		if got != want {
+			t.Fatalf("parseDate(%q) = %q, want %q", body, got, want)
+		}
+	})
+}
