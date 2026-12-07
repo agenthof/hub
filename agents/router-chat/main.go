@@ -97,8 +97,10 @@ func classify(ctx context.Context, client *http.Client, proxyURL, runToken strin
 	if len(in.Menu) == 0 {
 		return agentkit.Result{Artifact: "null", Success: true}
 	}
-	reply, err := agentkit.ChatOnce(ctx, client, proxyURL, runToken, model,
-		[]agentkit.Msg{{Role: "user", Content: prompt(in)}})
+	// Temperature 0 so classification is deterministic: a sampled reply can
+	// answer "0" (nothing fits) even when a menu entry clearly applies.
+	reply, err := agentkit.ChatOnceTemp(ctx, client, proxyURL, runToken, model,
+		[]agentkit.Msg{{Role: "user", Content: prompt(in)}}, 0)
 	if err != nil {
 		return agentkit.Result{Success: false, Reason: err.Error()}
 	}
