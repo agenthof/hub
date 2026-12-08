@@ -31,6 +31,16 @@ bytes that match the pinned hash, build the agent on the pinned Go toolchain
 with `scripts/build.sh <agent> <os> <arch> <out>`, then point the spawn
 supervisor's `images` entry at that binary.
 
+On Linux the spawn supervisor's podman tier runs the agent as a digest-pinned
+OCI image instead of a host binary. A card that supports this carries an
+`artifact` pinning the image digest, alongside its host-program hashes. Build
+that image reproducibly with `scripts/build-image.sh <agent>` (requires podman
+4.9.3, the pinned builder; it prints `localhost/<agent>@sha256:<digest>`), load
+it locally, and map the supervisor's `images` entry to `localhost/<agent>` (the
+tier runs `--pull=never`, so you build and verify the image, never download it).
+The digest is what is enforced: the gateway admits the agent only if the running
+image's digest set contains the one the card pinned.
+
 ## Model names
 
 An agent declares a *logical* model name, not a specific provider model. You
