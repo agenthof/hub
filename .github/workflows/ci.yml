@@ -133,8 +133,11 @@ jobs:
           fi
 
   cards:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Pinned to 24.04 so the podman that reproduces the pinned image digests is
+    # exactly 4.9.3 (build-image.sh refuses any other); REQUIRE_IMAGE_CHECK makes
+    # a missing or wrong-version podman a failure rather than a silent skip.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
@@ -145,7 +148,12 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: engine/go.mod
-      - name: disclose every committed card
+      - name: image reproducibility (two builds, umask-independent)
+        env:
+          REQUIRE_IMAGE_CHECK: "1"
+        run: scripts/build-check.sh
+      - name: disclose every committed card and match artifact digests
         env:
           ENGINE_DIR: ${{ github.workspace }}/engine
+          REQUIRE_IMAGE_CHECK: "1"
         run: scripts/enroll-check.sh

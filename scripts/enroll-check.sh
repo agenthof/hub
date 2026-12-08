@@ -10,6 +10,8 @@
 #   AGENTHOF_BIN  path to a prebuilt agenthof binary (used as-is when set)
 #   ENGINE_DIR    path to an agenthof engine checkout at the pinned commit;
 #                 the binary is built from it when AGENTHOF_BIN is unset
+#   REQUIRE_IMAGE_CHECK  when set, the artifact digest-match requires podman
+#                 4.9.3 (CI); unset, it skips where podman 4.9.3 is unavailable
 #
 # Pinned engine commit: fab90730131c00fb9554d56c00ce022b9b39c06f
 set -euo pipefail
@@ -70,4 +72,46 @@ for card in "$root"/agents/*/card.json; do
 done
 
 [ "$n" -gt 0 ] || { echo "no cards found" >&2; exit 1; }
+
+# Artifact format + digest match. First a podman-independent format check: any
+# non-empty `artifact` must be a digest-pinned localhost image ref, so a
+# malformed value is rejected even where podman is absent. Then, where podman
+# 4.9.3 is available (required in CI via REQUIRE_IMAGE_CHECK), rebuild the image
+# and assert the card's digest equals it: a card pinning a WRONG digest must
+# fail, not merely verify its signature.
+run_image=0
+pv=""
+if command -v podman >/dev/null 2>&1; then
+  pv=$(podman version --format '{{.Client.Version}}' 2>/dev/null || true)
+fi
+if [ "$pv" = "4.9.3" ]; then
+  run_image=1
+elif [ -n "${REQUIRE_IMAGE_CHECK:-}" ]; then
+  echo "FAIL: REQUIRE_IMAGE_CHECK is set but podman 4.9.3 is required (found ${pv:-none})" >&2
+  exit 1
+else
+  echo "SKIP: artifact digest match: podman 4.9.3 not on this host (found ${pv:-none}); CI covers it"
+fi
+for card in "$root"/agents/*/card.json; do
+  name=$(basename "$(dirname "$card")")
+  want=$(python3 -c 'import json,sys
+c=json.load(open(sys.argv[1]))
+exts=[x for x in c["capabilities"]["extensions"] if x.get("uri")=="https://agenthof.dev/ext/agent/v1"]
+ext=exts[0] if exts else c["capabilities"]["extensions"][0]
+print(ext["params"].get("artifact",""))' "$card")
+  [ -n "$want" ] || { echo "no artifact: $name (host-program only)"; continue; }
+  if ! printf '%s' "$want" | grep -Eq '^localhost/[a-z0-9][a-z0-9-]*@sha256:[0-9a-f]{64}$'; then
+    echo "FAIL: $name artifact is not a digest-pinned localhost ref: $want" >&2
+    exit 1
+  fi
+  if [ "$run_image" = 1 ]; then
+    got=$("$root/scripts/build-image.sh" "$name")
+    if [ "$want" != "$got" ]; then
+      echo "FAIL: $name card artifact $want != built image $got" >&2
+      exit 1
+    fi
+    echo "match: $name artifact == built image ($got)"
+  fi
+done
+
 echo "ok: $n card(s) disclosed"
