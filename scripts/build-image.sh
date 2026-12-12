@@ -4,10 +4,10 @@
 # card's `artifact` pins that digest, and refspawn's podman tier admits the agent
 # only if the running image's digest set contains it.
 #
-# The binary is cross-compiled by scripts/build.sh (which pins go1.27.4 and the
+# The binary is cross-compiled by scripts/build.sh (which pins go1.27.5 and the
 # reproducible flags), has its file mode normalized, and is COPY'd into the
 # pinned distroless base. The image build never compiles, so it never emulates a
-# foreign-arch toolchain. Requires go1.27.4 (for build.sh) and podman on the same
+# foreign-arch toolchain. Requires go1.27.5 (for build.sh) and podman on the same
 # host; CI (Ubuntu amd64) and a Linux dev have both. The card's host-program hash
 # is the independent macOS/Seatbelt form; this image is the Linux/podman form.
 set -euo pipefail
@@ -41,7 +41,7 @@ if [ "$have_podman" != "$want_podman" ]; then
 fi
 
 # Cross-compile the reproducible linux/amd64 binary into a tiny staging context
-# (build.sh enforces go1.27.4 and the flags). A COPY-only image build follows.
+# (build.sh enforces go1.27.5 and the flags). A COPY-only image build follows.
 ctx=$(mktemp -d)
 trap 'rm -rf "$ctx"' EXIT
 "$root/scripts/build.sh" "$agent" linux amd64 "$ctx/agent" >/dev/null

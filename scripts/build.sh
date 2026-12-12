@@ -35,7 +35,7 @@ if [ ! -d "$root/agents/$agent" ]; then
 fi
 
 # The card hashes are only reproducible on the pinned toolchain.
-want_go=go1.27.4
+want_go=go1.27.5
 have_go=$(go env GOVERSION)
 if [ "$have_go" != "$want_go" ]; then
   echo "build.sh needs $want_go (found $have_go); the pinned hashes do not reproduce on other toolchains" >&2
