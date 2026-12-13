@@ -35,8 +35,10 @@ Define these in your gateway configuration:
 
 Because `memory_upsert` writes to your store, the agent holds a read-write tool
 grant. A run is therefore confirmed before it proceeds: it warns that it writes
-to your store and that this cannot be undone. Pass `--yes` to run it
-non-interactively.
+to your store and that this cannot be undone. To pre-consent and run it
+non-interactively, pass `--approve <role>/<workflow>` naming the pick (the role
+and workflow you gave this agent in your gateway configuration); a pick that is
+not approved is asked about on a terminal, or refused when there is none.
 
 ## Enroll
 
