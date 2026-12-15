@@ -87,26 +87,31 @@ func isValidDate(s string) bool {
 	return dt.Day() == d && int(dt.Month()) == m
 }
 
-// FuzzParseDate checks the result is empty exactly when the first line is not
-// the header followed by a valid date, and otherwise is that date.
+// FuzzParseDate checks the two invariants the superset parser must hold: the
+// result is empty or a valid ISO date, and when line 1 is the legacy header
+// with a valid date, that date is returned unchanged (backwards-compat). The
+// exact behaviour on the Gemini body layouts is pinned by TestParseDateLayouts.
 func FuzzParseDate(f *testing.F) {
 	f.Add("Meeting notes - 2026-03-04\nbody text")
 	f.Add("")
 	f.Add("Meeting notes - 2026-13-40\nbody")
 	f.Add("Intro\nMeeting notes - 2026-03-04")
 	f.Add("  Meeting notes -   2026-02-29  \nx")
+	f.Add("Weekly Platform Sync\n\nOct 1, 2026\nDana Rivera")
+	f.Add("document:\nDec 15, 2026\nTitle\nInvited Dana")
+	f.Add("No date here\n\nbody only")
+	f.Add("mentions March 3, 2025 mid-sentence only")
 	f.Fuzz(func(t *testing.T, body string) {
 		got := parseDate(body)
-		first, _, _ := strings.Cut(body, "\n")
-		first = strings.TrimSpace(first)
-		want := ""
-		if strings.HasPrefix(first, headerPrefix) {
-			if rest := strings.TrimSpace(first[len(headerPrefix):]); isValidDate(rest) {
-				want = rest
-			}
+		if got != "" && !isValidDate(got) {
+			t.Fatalf("parseDate(%q) = %q: not empty and not a valid ISO date", body, got)
 		}
-		if got != want {
-			t.Fatalf("parseDate(%q) = %q, want %q", body, got, want)
+		first, _, _ := strings.Cut(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(first), headerPrefix); ok {
+			rest = strings.TrimSpace(rest)
+			if isValidDate(rest) && got != rest {
+				t.Fatalf("legacy header not preserved: parseDate(%q) = %q, want %q", body, got, rest)
+			}
 		}
 	})
 }
