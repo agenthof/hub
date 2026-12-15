@@ -44,7 +44,7 @@ Replace `<tag>` with a release tag of this repository, and see
 
 ## Limits
 
-The agent answers only from what rag-ingest has stored; it never reads Drive
+The agent answers only from what rag-gnotes-ingest has stored; it never reads Drive
 directly. The passages are placed in the user message and treated as quoted
 data, but a crafted note could still try to influence the answer. The program
 is started by the engine's supervisor with `-socket <path>` and is not meant

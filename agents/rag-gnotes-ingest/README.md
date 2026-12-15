@@ -1,4 +1,4 @@
-# rag-ingest
+# rag-gnotes-ingest
 
 An agent that indexes meeting notes from a Drive tool into the governed memory
 store. It makes no chat call: it reads notes through the Drive tool, embeds
@@ -43,7 +43,7 @@ not approved is asked about on a terminal, or refused when there is none.
 ## Enroll
 
 ```
-agenthof enroll https://raw.githubusercontent.com/agenthof/hub/<tag>/agents/rag-ingest/card.json ...
+agenthof enroll https://raw.githubusercontent.com/agenthof/hub/<tag>/agents/rag-gnotes-ingest/card.json ...
 ```
 
 Replace `<tag>` with a release tag of this repository, and see

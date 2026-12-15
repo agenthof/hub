@@ -1,4 +1,4 @@
-// Command rag-ingest indexes meeting notes into the governed memory store. It
+// Command rag-gnotes-ingest indexes meeting notes into the governed memory store. It
 // searches the Drive tool door, reads each note, splits it into chunks that
 // never cut a sentence, embeds every chunk through the embeddings door and
 // upserts it into the memory store. It makes no chat call.
@@ -181,13 +181,13 @@ func ingest(ctx context.Context, client *http.Client, proxyURL, runToken string,
 			if ctx.Err() != nil {
 				return fail("ingest cancelled reading %s: %v", hit.ID, ctx.Err())
 			}
-			fmt.Fprintf(os.Stderr, "rag-ingest: skipped %s: unreadable: %q\n", hit.ID, truncate(err.Error(), 200))
+			fmt.Fprintf(os.Stderr, "rag-gnotes-ingest: skipped %s: unreadable: %q\n", hit.ID, truncate(err.Error(), 200))
 			skipped++
 			continue
 		}
 		chunks := chunk(body, maxChunk)
 		if len(chunks) == 0 {
-			fmt.Fprintf(os.Stderr, "rag-ingest: skipped %s: no indexable content\n", hit.ID)
+			fmt.Fprintf(os.Stderr, "rag-gnotes-ingest: skipped %s: no indexable content\n", hit.ID)
 			skipped++
 			continue
 		}
@@ -221,14 +221,14 @@ func main() {
 	socket := flag.String("socket", "", "unix socket path to serve on")
 	flag.Parse()
 	if *socket == "" {
-		fmt.Fprintln(os.Stderr, "rag-ingest: -socket is required")
+		fmt.Fprintln(os.Stderr, "rag-gnotes-ingest: -socket is required")
 		os.Exit(2)
 	}
 	err := agentkit.Serve(*socket, func(ctx context.Context, proxyURL, runToken string, req agentkit.Request) agentkit.Result {
 		return ingest(ctx, http.DefaultClient, proxyURL, runToken, req)
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "rag-ingest:", err)
+		fmt.Fprintln(os.Stderr, "rag-gnotes-ingest:", err)
 		os.Exit(1)
 	}
 }
