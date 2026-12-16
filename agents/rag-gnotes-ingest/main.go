@@ -21,28 +21,48 @@ const (
 	collection = "notes"
 	// embedModel is the logical embedding model the operator maps to a real one.
 	embedModel = "embed"
-	// driveQuery is the fixed broad query that finds the meeting notes.
-	driveQuery = "sync"
-	// maxChunk caps a chunk's size in bytes, well under the store's limit.
-	maxChunk = 8000
-	// headerPrefix starts the first line of a note: "Meeting notes - YYYY-MM-DD".
+	// driveQuery is the Drive search query; empty indexes every note the provider returns.
+	driveQuery = ""
+	// maxChunk caps a chunk's size in bytes, under nomic-embed-text's 2048-token
+	// cap (~3.6 bytes/token on dense notes; 4096 B is the floor at 2 bytes/token).
+	maxChunk = 4000
+	// headerPrefix starts a legacy note's first line: "Meeting notes - YYYY-MM-DD".
 	headerPrefix = "Meeting notes - "
+	// dateScanLines is how many header lines are scanned for a "Mon D, YYYY" date.
+	dateScanLines = 8
 )
 
-// parseDate returns the meeting date from the first line of body, or "" when
-// the header is absent or the date does not parse (an undated note).
+// parseDate returns the ISO (YYYY-MM-DD) meeting date from a note's header, or
+// "" when none parses (an undated note). It accepts, in order: the legacy
+// first-line "Meeting notes - YYYY-MM-DD"; a whole-line "Mon D, YYYY" (Gemini's
+// abbreviated form, or a full month name defensively) within the first
+// dateScanLines lines. A date in prose is not a whole line, so it is ignored.
 func parseDate(body string) string {
-	first, _, _ := strings.Cut(body, "\n")
-	first = strings.TrimSpace(first)
-	rest, ok := strings.CutPrefix(first, headerPrefix)
-	if !ok {
-		return ""
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	if len(lines) > 0 {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(lines[0]), headerPrefix); ok {
+			rest = strings.TrimSpace(rest)
+			if _, err := time.Parse("2006-01-02", rest); err == nil {
+				return rest
+			}
+		}
 	}
-	rest = strings.TrimSpace(rest)
-	if _, err := time.Parse("2006-01-02", rest); err != nil {
-		return ""
+	n := dateScanLines
+	if len(lines) < n {
+		n = len(lines)
 	}
-	return rest
+	for i := 0; i < n; i++ {
+		ln := strings.TrimSpace(lines[i])
+		if ln == "" {
+			continue
+		}
+		for _, layout := range []string{"Jan 2, 2006", "January 2, 2006"} {
+			if t, err := time.Parse(layout, ln); err == nil {
+				return t.Format("2006-01-02")
+			}
+		}
+	}
+	return ""
 }
 
 // chunk splits body on blank-line (paragraph) boundaries, one chunk per

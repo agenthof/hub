@@ -6,9 +6,12 @@ them through the embeddings model, and writes them to the memory tool.
 
 ## What it does
 
-On each run the agent runs a fixed Drive search for `sync`; the run input is
-ignored. It reads each matching note and takes the meeting date from the note
-body's first line, which must read `Meeting notes - YYYY-MM-DD`. It splits the
+On each run the agent indexes every note the Drive tool returns (an empty,
+match-all search); the run input is ignored. It reads each note and takes the
+meeting date from the note's header: either a legacy first line
+`Meeting notes - YYYY-MM-DD`, or a `Mon D, YYYY` date (as Gemini writes it) on
+its own line near the top. A note whose date does not parse is indexed undated.
+It splits the
 body into chunks, one per paragraph (a paragraph that is too long is split at
 sentence boundaries), and embeds each chunk through the logical embeddings
 model `embed`. It then stores each chunk in the `memory` tool's collection

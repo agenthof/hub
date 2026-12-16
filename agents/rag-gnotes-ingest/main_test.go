@@ -155,8 +155,8 @@ func TestIngestIdsMetadataAndCounts(t *testing.T) {
 	if !res.Success {
 		t.Fatalf("failed: %s", res.Reason)
 	}
-	if !reflect.DeepEqual(s.queries, []string{"sync"}) {
-		t.Errorf("queries = %v", s.queries)
+	if !reflect.DeepEqual(s.queries, []string{""}) {
+		t.Errorf("queries = %q, want one empty-string query (driveQuery indexes all)", s.queries)
 	}
 	byID := map[string]upsert{}
 	for _, u := range s.upserts {
