@@ -118,7 +118,9 @@ jobs:
           out="$RUNNER_TEMP/$AGENT-$goos-$goarch"
           got=$(scripts/build.sh "$AGENT" "$goos" "$goarch" "$out")
           want=$(jq -r --arg os "$goos" --arg arch "$goarch" \
-            '.capabilities.extensions[].params["host-program"].builds[]
+            '.capabilities.extensions[]
+             | select(.uri == "https://agenthof.dev/ext/agent/v1")
+             | .params["host-program"].builds[]
              | select(.os == $os and .arch == $arch) | .sha256 // empty' \
             "agents/$AGENT/card.json")
           echo "built:  $got"
