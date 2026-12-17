@@ -36,10 +36,14 @@ OCI image instead of a host binary. A card that supports this carries an
 `artifact` pinning the image digest, alongside its host-program hashes. Build
 that image reproducibly with `scripts/build-image.sh <agent>` (requires podman
 4.9.3, the pinned builder; it prints `localhost/<agent>@sha256:<digest>`), load
-it locally, and map the supervisor's `images` entry to `localhost/<agent>` (the
-tier runs `--pull=never`, so you build and verify the image, never download it).
-The digest is what is enforced: the gateway admits the agent only if the running
-image's digest set contains the one the card pinned.
+it locally, and map the supervisor's `images` entry to `localhost/<agent>`. Or,
+when the card also carries a `registry` reference (the pull form, e.g.
+`ghcr.io/agenthof/<agent>@sha256:...`), pull that published image by digest with
+`scripts/pull-images.sh` and map the entry to the `ghcr.io/...` reference
+instead. Either way the engine itself never downloads the image (the tier runs
+`--pull=never`); you build or pull it, as the operator step. The digest is what
+is enforced: the gateway admits the agent only if the running image's digest set
+contains one the card pinned.
 
 ## Model names
 
