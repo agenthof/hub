@@ -75,6 +75,13 @@ if [ "$run_image" = 1 ]; then
   # host paths that would be a real leak; the binary's own path-freedom is covered
   # by the binary block above.
   image_forbidden=("/Use""rs/" "$root")
+  # A scratch local registry proves the push/pull round-trip preserves image
+  # CONTENT (the config digest, .Id) even though the manifest (registry) digest
+  # differs from the local one because of layer compression. Torn down on exit.
+  podman rm -f oci-check-reg >/dev/null 2>&1 || true
+  podman run -d --name oci-check-reg -p 127.0.0.1:5000:5000 docker.io/library/registry:2 >/dev/null
+  trap 'podman rm -f oci-check-reg >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+  sleep 2
   for agent in "${agents[@]}"; do
     # Two independent builds under different umasks: with the binary mode
     # normalized in build-image.sh the image digest must not depend on the
@@ -94,6 +101,19 @@ if [ "$run_image" = 1 ]; then
         exit 1
       fi
     done
-    echo "PASS: $agent image $d1 (umask-independent across two builds, no forbidden strings in metadata)"
+    # Round-trip through the scratch registry: the pulled image must carry the
+    # same config digest (.Id) as the built one. This is what makes "the same
+    # content in two serializations" a checked fact rather than a claim — the
+    # manifest digest changes, the content does not.
+    builtID=$(podman image inspect --format '{{.Id}}' "localhost/$agent:local")
+    podman push --tls-verify=false "localhost/$agent:local" "127.0.0.1:5000/$agent:check" >/dev/null 2>&1
+    podman rmi "127.0.0.1:5000/$agent:check" >/dev/null 2>&1 || true
+    podman pull --tls-verify=false "127.0.0.1:5000/$agent:check" >/dev/null 2>&1
+    pulledID=$(podman image inspect --format '{{.Id}}' "127.0.0.1:5000/$agent:check")
+    if [ "$builtID" != "$pulledID" ]; then
+      echo "FAIL: $agent config digest changed across a registry round-trip: $builtID != $pulledID" >&2
+      exit 1
+    fi
+    echo "PASS: $agent image $d1 (umask-independent across two builds, no forbidden strings in metadata; round-trip preserves .Id $builtID)"
   done
 fi
