@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pull every published agent image for this hub, by digest, into the local
-# podman store — the operator-side "fetch" step so enrolling an agent is
+# podman store - the operator-side "fetch" step so enrolling an agent is
 # `pull + enroll` instead of building from source. The engine never pulls
 # (`--pull=never`); this script does, on the operator's behalf.
 #
@@ -11,7 +11,7 @@
 # reported and skipped.
 #
 # A public image needs no login. If a pull is DENIED, a stale ghcr credential
-# in your container auth file is the usual cause — `podman logout ghcr.io` (or
+# in your container auth file is the usual cause - `podman logout ghcr.io` (or
 # remove the ghcr.io entry) and retry.
 set -euo pipefail
 

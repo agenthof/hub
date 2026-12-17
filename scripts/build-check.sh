@@ -103,7 +103,7 @@ if [ "$run_image" = 1 ]; then
     done
     # Round-trip through the scratch registry: the pulled image must carry the
     # same config digest (.Id) as the built one. This is what makes "the same
-    # content in two serializations" a checked fact rather than a claim — the
+    # content in two serializations" a checked fact rather than a claim - the
     # manifest digest changes, the content does not.
     builtID=$(podman image inspect --format '{{.Id}}' "localhost/$agent:local")
     podman push --tls-verify=false "localhost/$agent:local" "127.0.0.1:5000/$agent:check" >/dev/null 2>&1
