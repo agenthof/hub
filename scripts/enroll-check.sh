@@ -13,7 +13,7 @@
 #   REQUIRE_IMAGE_CHECK  when set, the artifact digest-match requires podman
 #                 4.9.3 (CI); unset, it skips where podman 4.9.3 is unavailable
 #
-# Pinned engine commit: fab90730131c00fb9554d56c00ce022b9b39c06f
+# Pinned engine commit: f5c134d372ee37c1e301b6dd57a5775841c7e53a
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
