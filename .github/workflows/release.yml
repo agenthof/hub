@@ -1,0 +1,70 @@
+name: release
+# Publish each agent's OCI image to ghcr.io/agenthof, by digest, so an operator
+# can pull the image instead of building it. Runs on a version tag (the real
+# release) or via workflow_dispatch (a rehearsal that discovers the real ghcr
+# digests before the cards are re-signed to pin them).
+#
+# Separate from ci.yml because publishing needs packages: write; ci.yml stays
+# read-only. Never delete old package versions (older cards must stay pullable),
+# and always push a version TAG so untagged versions are not garbage-collected.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'image tag to push under (rehearsal)'
+        required: false
+        default: rehearsal
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    # Pinned to 24.04 so podman is exactly 4.9.3 (build-image.sh refuses any
+    # other), matching the pinned digests.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: log in to ghcr
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: build, push by digest, and gate on the card's pin
+        env:
+          VER: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dist_uri="https://agenthof.dev/ext/distribution/v1"
+          cards=(agents/*/card.json)
+          [ "${#cards[@]}" -gt 0 ] || { echo "no agent cards found" >&2; exit 1; }
+          for card in "${cards[@]}"; do
+            name=$(basename "$(dirname "$card")")
+            # Only agents that declare an OCI image artifact are published; a
+            # host-program-only agent has no image to push.
+            art=$(jq -r '.capabilities.extensions[] | select(.uri=="https://agenthof.dev/ext/agent/v1") | .params.artifact // empty' "$card")
+            [ -n "$art" ] || { echo "skip $name: no image artifact (host-program only)"; continue; }
+            # Build the reproducible image (localhost/<name>:local).
+            scripts/build-image.sh "$name" >/dev/null
+            # Push to ghcr by TAG; capture the manifest digest the registry assigned.
+            # Pin the serialization so the digest is deterministic across runs.
+            podman push --format oci --compression-format gzip \
+              --digestfile "$RUNNER_TEMP/$name.dig" \
+              "localhost/$name:local" "ghcr.io/agenthof/$name:$VER"
+            got="ghcr.io/agenthof/$name@$(cat "$RUNNER_TEMP/$name.dig")"
+            want=$(jq -r --arg u "$dist_uri" \
+              '.capabilities.extensions[] | select(.uri==$u) | .params.registry // empty' "$card")
+            if [ -n "$want" ]; then
+              # Real release: the pushed digest MUST equal what the signed card pins.
+              if [ "$got" != "$want" ]; then
+                echo "FAIL: $name pushed $got != card pin $want" >&2
+                exit 1
+              fi
+              echo "published $name: $got (matches the card)"
+            else
+              # Rehearsal (cards not yet pinned): discover the digest to pin.
+              echo "discovered $name: $got  (pin this in the card, then re-sign)"
+            fi
+          done

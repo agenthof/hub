@@ -104,6 +104,22 @@ print(ext["params"].get("artifact",""))' "$card")
     echo "FAIL: $name artifact is not a digest-pinned localhost ref: $want" >&2
     exit 1
   fi
+  # The optional distribution extension names where the image is published, by
+  # digest. Its value is a digest-pinned registry ref (a different digest from
+  # the local build form, and registry-specific, so it is not matched against a
+  # build here); assert only that it is well-formed.
+  reg=$(python3 -c 'import json,sys
+c=json.load(open(sys.argv[1]))
+for x in c["capabilities"]["extensions"]:
+    if x.get("uri")=="https://agenthof.dev/ext/distribution/v1":
+        print(x.get("params",{}).get("registry","")); break' "$card")
+  if [ -n "$reg" ]; then
+    if ! printf '%s' "$reg" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$'; then
+      echo "FAIL: $name registry ref is not a digest-pinned image ref: $reg" >&2
+      exit 1
+    fi
+    echo "registry: $name -> $reg (format ok)"
+  fi
   if [ "$run_image" = 1 ]; then
     got=$("$root/scripts/build-image.sh" "$name")
     if [ "$want" != "$got" ]; then
