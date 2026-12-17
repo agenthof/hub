@@ -143,7 +143,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: agenthof/agenthof
-          ref: f5c134d372ee37c1e301b6dd57a5775841c7e53a
+          ref: 51e1ca2362157fbdfc261c5ea0d2928b46574ae0
           path: engine
       - uses: actions/setup-go@v7
         with:
